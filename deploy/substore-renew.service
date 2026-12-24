@@ -1,0 +1,7 @@
+[Unit]
+Description=Renew the Sub-Store public IP certificate
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+ExecStart=/opt/substore-relay/deploy/renew.sh

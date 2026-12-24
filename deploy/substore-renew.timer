@@ -1,0 +1,8 @@
+[Unit]
+Description=Check short-lived certificates twice per day
+[Timer]
+OnCalendar=*-*-* 03,15:00:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+[Install]
+WantedBy=timers.target

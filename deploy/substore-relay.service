@@ -1,0 +1,19 @@
+[Unit]
+Description=Sub-Store share relay controller
+After=docker.service network-online.target tailscaled.service
+Requires=docker.service
+Wants=network-online.target
+[Service]
+Type=simple
+EnvironmentFile=/etc/substore-relay/relay.env
+RuntimeDirectory=substore-relay
+RuntimeDirectoryMode=0700
+StateDirectory=substore-relay
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/substore-relay/relay.py
+ExecStopPost=/usr/bin/python3 /opt/substore-relay/relay.py cleanup
+Restart=on-failure
+RestartSec=2
+[Install]
+WantedBy=multi-user.target

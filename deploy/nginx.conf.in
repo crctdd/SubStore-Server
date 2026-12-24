@@ -1,0 +1,68 @@
+user nginx;
+worker_processes auto;
+error_log /dev/stderr crit;
+pid /var/run/nginx.pid;
+events { worker_connections 512; }
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    log_format restricted '$request_method $status $body_bytes_sent';
+    access_log /dev/stdout restricted;
+    server_tokens off;
+    map $request_method $download_method {
+        default 0;
+        GET 1;
+        HEAD 1;
+    }
+    map $args $valid_share_arguments {
+        default 0;
+        "~^(?:(?:token=[A-Za-z0-9._~%+-]{1,512}|target=[A-Za-z0-9._-]{1,32}|(?:includeUnsupportedProxy|ignoreFailedRemoteSub|noCache)=(?:true|false|1|0))(?:&|$))+$" 1;
+    }
+    map $uri $download_path {
+        default 0;
+        ~^/share/(sub|col)/[^/]+(?:/[^/]+)?$ 2;
+    }
+    server {
+        listen @PUBLIC_IP@:80 default_server;
+        location ^~ /.well-known/acme-challenge/ {
+            root /challenge;
+            try_files $uri =404;
+        }
+        location / { return 404; }
+    }
+    server {
+        listen @PUBLIC_IP@:3001 ssl default_server;
+        ssl_certificate /etc/letsencrypt/live/substore-public-ip/fullchain.pem;
+        ssl_certificate_key /etc/letsencrypt/live/substore-public-ip/privkey.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        location ^~ /share/ {
+            if ($download_path != 2) { return 404; }
+            if ($download_method = 0) { return 405; }
+            if ($valid_share_arguments = 0) { return 400; }
+            if ($arg_token = "") { return 401; }
+            proxy_set_header Authorization "";
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_read_timeout 90s;
+            proxy_pass http://127.0.0.1:13004;
+        }
+        location / { return 403; }
+    }
+    server {
+        listen @TAIL_IP@:3001;
+        allow 100.64.0.0/10;
+        deny all;
+        client_max_body_size 20m;
+        location = /api/token { proxy_pass http://127.0.0.1:13004; }
+        location = /api/tokens { proxy_pass http://127.0.0.1:13004; }
+        location ^~ /api/token/ { proxy_pass http://127.0.0.1:13004; }
+        location ^~ /share/ { proxy_pass http://127.0.0.1:13004; }
+        location / {
+            proxy_set_header Host $host;
+            proxy_read_timeout 90s;
+            proxy_pass http://127.0.0.1:13001;
+        }
+    }
+}
