@@ -49,7 +49,7 @@ docker compose config -q
 
 ## 上游源码及独立构建
 
-[原始源码](vendor/Sub-Store/) 是 [Sub-Store 2.45.0](https://github.com/sub-store-org/Sub-Store/releases/tag/2.45.0) 的完整 Git 快照，提交为 `db2bea4c84e7b14a73b8af9ab91f8500e4ac2d0b`，包含 [AGPL-3.0 许可证](vendor/Sub-Store/LICENSE)、后端、配置、脚本、测试和依赖锁文件。源码保留上游原样，未包含运行数据。独立项目 Sub-Store-Front-End 和 HTTP-META 的源码不属于这份快照。
+[原始源码](vendor/Sub-Store/) 是 [Sub-Store 2.45.0](https://github.com/sub-store-org/Sub-Store/releases/tag/2.45.0) 的完整 Git 快照，提交为 `db2bea4c84e7b14a73b8af9ab91f8500e4ac2d0b`，包含 [AGPL-3.0 许可证](vendor/Sub-Store/LICENSE)、后端、配置、脚本、测试和依赖锁文件。源码保留上游原样，未包含运行数据。网页前端单独收录在下方目录。HTTP-META 作为镜像中的独立组件提供。
 
 默认部署沿用 compose.yaml 中的固定镜像。镜像内的 `sub-store.bundle.js` 与官方 2.45.0 发布文件的 SHA-256 相同，值为 `6f608ef99e2cd518a0b86efa41980f02a1ddca91befb4ac23c915898f734159a`。
 
@@ -60,3 +60,17 @@ bash build-upstream.sh ./local-build
 ```
 
 脚本在临时目录构建，核对 GitHub 发布的 shoutrrr-ts 0.2.0 压缩包摘要，并在临时锁文件内补齐完整性校验。产物为 `local-build/sub-store.bundle.js`。上游发布流程还会更新 Mihomo 版本字符串，因此独立构建的字节内容可能不同。该命令不替换部署镜像。
+
+## 网页前端源码
+
+[Sub-Store-Front-End](vendor/Sub-Store-Front-End/) 收录 [2.34.6](https://github.com/sub-store-org/Sub-Store-Front-End/releases/tag/2.34.6) 的完整源码，提交为 `fdea554e75813a3b7884b5916b2f8c4d933d04d8`，遵循 [GPL-3.0](vendor/Sub-Store-Front-End/LICENSE)。镜像内的 161 个网页文件与官方 `dist.zip` 逐一核对，路径和内容一致。仓库保留上游原始环境模板，开发地址仅供示例。实际部署使用自己的地址。
+
+在单独的工作副本中使用 Node.js 24、pnpm 11 构建网页。与后端同源部署时使用空的 `VITE_API_URL`，并根据实际部署路径设置 `VITE_PUBLIC_PATH`。
+
+```sh
+cd vendor/Sub-Store-Front-End
+pnpm install --frozen-lockfile --ignore-scripts
+VITE_API_URL="" pnpm build
+```
+
+构建输出位于 `dist/`。默认 Docker 部署使用镜像内的网页资源。单独构建不会替换服务端文件。
