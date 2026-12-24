@@ -46,3 +46,17 @@ docker compose config -q
 仓库包含独立中转控制器和部署配置。Sub-Store、sing-box、Nginx 与 Certbot 使用固定摘要的上游镜像，许可证分别遵循各项目。运行数据、真实地址、私钥、证书和日志由部署环境本地保存。
 
 [Sub-Store](https://github.com/sub-store-org/Sub-Store) · [sing-box](https://github.com/SagerNet/sing-box) · [Nginx](https://nginx.org/) · [Certbot IP 证书说明](https://letsencrypt.org/2026/03/11/shorter-certs-certbot/)
+
+## 上游源码及独立构建
+
+[原始源码](vendor/Sub-Store/) 是 [Sub-Store 2.45.0](https://github.com/sub-store-org/Sub-Store/releases/tag/2.45.0) 的完整 Git 快照，提交为 `db2bea4c84e7b14a73b8af9ab91f8500e4ac2d0b`，包含 [AGPL-3.0 许可证](vendor/Sub-Store/LICENSE)、后端、配置、脚本、测试和依赖锁文件。源码保留上游原样，未包含运行数据。独立项目 Sub-Store-Front-End 和 HTTP-META 的源码不属于这份快照。
+
+默认部署沿用 compose.yaml 中的固定镜像。镜像内的 `sub-store.bundle.js` 与官方 2.45.0 发布文件的 SHA-256 相同，值为 `6f608ef99e2cd518a0b86efa41980f02a1ddca91befb4ac23c915898f734159a`。
+
+如需单独从源码构建后端，请准备 Node.js 24、pnpm 11、Python 3.10+ 和 curl，在仓库根执行以下命令。输出目录必须尚不存在。
+
+```sh
+bash build-upstream.sh ./local-build
+```
+
+脚本在临时目录构建，核对 GitHub 发布的 shoutrrr-ts 0.2.0 压缩包摘要，并在临时锁文件内补齐完整性校验。产物为 `local-build/sub-store.bundle.js`。上游发布流程还会更新 Mihomo 版本字符串，因此独立构建的字节内容可能不同。该命令不替换部署镜像。

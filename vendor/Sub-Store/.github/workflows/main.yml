@@ -1,0 +1,118 @@
+name: build
+permissions:
+  contents: write
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths:
+      - "backend/package.json"
+concurrency:
+  group: build
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: "master"
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: ".node-version"
+      - name: Install dependencies
+        run: |
+          corepack enable
+          cd backend && pnpm i --no-frozen-lockfile
+      - name: Sync latest mihomo version
+        run: |
+          MIHOMO_VERSION="$(curl -fsSL https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt | tr -d '\r\n')"
+          test -n "$MIHOMO_VERSION"
+          echo "Using mihomo version: $MIHOMO_VERSION"
+          cd backend
+          MIHOMO_VERSION="$MIHOMO_VERSION" node <<'NODE'
+          const fs = require('fs');
+
+          const files = ['src/utils/download.js', 'src/utils/flow.js'];
+          const version = process.env.MIHOMO_VERSION;
+          let replacements = 0;
+
+          for (const file of files) {
+              const source = fs.readFileSync(file, 'utf8');
+              const next = source.replace(/clash\.meta\/[^"']+/g, () => {
+                  replacements += 1;
+                  return `clash.meta/${version}`;
+              });
+
+              if (next !== source) {
+                  fs.writeFileSync(file, next);
+              }
+          }
+
+          if (replacements === 0) {
+              throw new Error('No clash.meta version strings were updated.');
+          }
+
+          console.log(`Updated ${replacements} clash.meta version string(s).`);
+          NODE
+      - name: Test
+        run: |
+          cd backend
+          pnpm test
+      # - name: Build
+      #   run: |
+      #     cd backend
+      #     pnpm run build
+      - name: Bundle
+        run: |
+          cd backend
+          pnpm bundle:esbuild
+      - id: tag
+        name: Generate release tag
+        run: |
+          cd backend
+          SUBSTORE_RELEASE=`node --eval="process.stdout.write(require('./package.json').version)"`
+          echo "release_tag=$SUBSTORE_RELEASE" >> $GITHUB_OUTPUT
+      - name: Prepare release
+        run: |
+          cd backend
+          pnpm i -D conventional-changelog-cli
+          pnpm run changelog
+      - name: Release
+        uses: softprops/action-gh-release@v3
+        if: ${{ success() }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          body_path: ./backend/CHANGELOG.md
+          tag_name: ${{ steps.tag.outputs.release_tag }}
+          # generate_release_notes: true
+          files: |
+            ./backend/sub-store.min.js
+            ./backend/dist/sub-store-0.min.js
+            ./backend/dist/sub-store-1.min.js
+            ./backend/dist/sub-store-parser.loon.min.js
+            ./backend/dist/cron-sync-artifacts.min.js
+            ./backend/dist/flow-info.min.js
+            ./backend/dist/proxy-utils.esm.mjs
+            ./backend/dist/sub-store.bundle.js
+            ./backend/dist/runtime-manifest.json
+      - name: Git push assets to "release" branch
+        run: |
+          cd backend/dist || exit 1
+          git init
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b release
+          git add .
+          git commit -m "release: ${{ steps.tag.outputs.release_tag }}"
+          git remote add origin "https://${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
+          git push -f -u origin release
+      # - name: Sync to GitLab
+      #   env:
+      #     GITLAB_PIPELINE_TOKEN: ${{ secrets.GITLAB_PIPELINE_TOKEN }}
+      #   run: |
+      #     curl -X POST --fail -F token=$GITLAB_PIPELINE_TOKEN -F ref=master https://gitlab.com/api/v4/projects/48891296/trigger/pipeline
