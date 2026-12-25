@@ -58,7 +58,12 @@ install -m 644 deploy/substore-*.service deploy/substore-renew.timer /etc/system
 cd "$app"
 docker compose config -q
 docker compose pull
-docker pull "$(python3 -c 'import ast; print(next(ast.literal_eval(x.value) for x in ast.parse(open("relay.py").read()).body if isinstance(x,ast.Assign) and x.targets[0].id=="IMAGE"))')"
+python3 - <<'PY_IMAGES' | while read -r image; do docker pull "$image"; done
+import ast
+for item in ast.parse(open("relay.py").read()).body:
+    if isinstance(item, ast.Assign) and isinstance(item.targets[0], ast.Name) and item.targets[0].id in ("IMAGE","PINNED_TLS_IMAGE"):
+        print(ast.literal_eval(item.value))
+PY_IMAGES
 cat > "$config/acme.conf" <<NGINX
 events {}
 http {

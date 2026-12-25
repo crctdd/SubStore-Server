@@ -32,11 +32,48 @@ class RelayTests(unittest.TestCase):
     def test_source_selection(self):
         content = "demo = trojan, upstream.example.invalid, 443, password=fixture-only"
         subs = {"demo": {"source": "local", "content": content}}
-        nodes = relay.sources("col", "group", subs, {"group": {"subscriptions": ["demo", "demo"]}})
+        nodes = relay.legacy_sources("col", "group", subs, {"group": {"subscriptions": ["demo", "demo"]}})
         self.assertEqual(len(nodes), 1)
         self.assertEqual(nodes[0][2]["type"], "trojan")
         with self.assertRaises(relay.ClientError):
-            relay.sources("sub", "demo", {"demo": {"source": "remote"}})
+            relay.legacy_sources("sub", "demo", {"demo": {"source": "remote"}})
+
+    def test_new_shares_use_processed_nodes_and_keep_the_initial_selection(self):
+        nodes = [
+            {"type": "trojan", "server": "upstream.example.invalid", "server_port": 443,
+             "password": "fixture", "tls": {"enabled": True}},
+            {"type": "snell", "server": "upstream.example.invalid", "server_port": 443,
+             "psk": "fixture", "version": 6},
+        ]
+        with patch.object(relay, "sources") as sources:
+            sources.return_value = [("one", "Trojan", nodes[0])]
+            relay.reserve(self.key, relay.selected_sources(self.key, self.row))
+            sources.return_value = [("two", "Snell", nodes[1]), ("one", "Trojan", nodes[0])]
+            self.assertEqual([n[0] for n in relay.selected_sources(self.key, self.row)], ["one"])
+            sources.return_value = [("two", "Snell", nodes[1])]
+            with self.assertRaises(relay.ClientError):
+                relay.selected_sources(self.key, self.row)
+
+    def test_legacy_binding_does_not_expand(self):
+        relay.bindings[self.key] = {"channels": {"old": {"port": 24443}}}
+        with patch.object(relay, "legacy_sources", return_value=[]) as old, patch.object(relay, "sources") as new:
+            relay.selected_sources(self.key, self.row)
+            old.assert_called_once_with("sub", "demo")
+            new.assert_not_called()
+
+    def test_protocol_validation_and_certificate_pinning(self):
+        node = {"type": "hysteria2", "server": "upstream.example.invalid", "server_port": 443,
+                "tls": {"enabled": True, "insecure": True, "certificate_sha256": ["test"]}}
+        self.assertFalse(relay.checked_outbound(node)["tls"]["insecure"])
+        for fields in [{"type": "direct"}, {"detour": "other"}, {"tls": {"certificate_path": "file"}}]:
+            with self.assertRaises(relay.ClientError):
+                relay.checked_outbound(dict(node, **fields))
+
+    def test_capacity_is_checked_before_reserving_any_ports(self):
+        with patch.object(relay, "PORTS", range(24443, 24444)):
+            with self.assertRaises(relay.ClientError):
+                relay.reserve(self.key, [("one", "a", {}), ("two", "b", {})])
+        self.assertEqual(relay.bindings, {})
 
     def test_denials(self):
         with patch.object(relay, "data", return_value=[self.row]), patch.object(relay, "ensure") as ensure:

@@ -23,6 +23,8 @@ HANDOVER = ROOT / '.preserve-containers-once'
 ORIGIN = 'http://127.0.0.1:13001'
 PUBLIC = os.environ['PUBLIC_IP']
 IMAGE = 'ghcr.io/sagernet/sing-box@sha256:b9ae4fd0fc4fee5ee15d660ee6f7d9d1fa9865a18ce6012377e62e39482ce3fa'
+# The stable image cannot decode whole-certificate SHA-256 pins.
+PINNED_TLS_IMAGE = 'ghcr.io/sagernet/sing-box@sha256:00f7366aeef6bdb1186dd2dcd33d7bab6be12db03ca8800a500248b76f52f044'
 LABEL = 'substore.managed-relay=1'
 PORTS = range(int(os.environ.get('PORT_FIRST', 24443)), int(os.environ.get('PORT_LAST', 24542)) + 1)
 CIPHER = 'chacha20-ietf-poly1305'
@@ -105,7 +107,7 @@ def enabled(row, now):
             and (exp is None or isinstance(exp, (int,float)) and exp > now * 1000))
 
 
-def sources(kind, name, subs=None, cols=None):
+def legacy_sources(kind, name, subs=None, cols=None):
     if kind not in ('sub','col'):
         raise ClientError('中转分享目前支持单条和组合订阅。')
     if subs is None:
@@ -147,11 +149,88 @@ def sources(kind, name, subs=None, cols=None):
     return upstreams
 
 
+# Only node protocols may become relay exits. Reject routing, local file
+# references and unrecognized options from subscriptions.
+PROTOCOLS = {'trojan', 'hysteria2', 'snell', 'vmess', 'anytls', 'shadowsocks', 'vless', 'tuic'}
+NODE_FIELDS = {'type', 'server', 'server_port', 'password', 'uuid', 'psk', 'version',
+               'mode', 'userkey', 'reuse', 'obfs_mode', 'obfs_host', 'obfs', 'tls',
+               'transport', 'network', 'security', 'alter_id', 'method', 'flow',
+               'up_mbps', 'down_mbps', 'packet_encoding', 'congestion_control',
+               'udp_relay_mode', 'udp_over_stream', 'zero_rtt_handshake', 'heartbeat',
+               'idle_session_check_interval', 'idle_session_timeout', 'min_idle_session'}
+TLS_FIELDS = {'enabled', 'server_name', 'insecure', 'alpn', 'certificate_sha256',
+              'certificate_public_key_sha256', 'utls', 'reality', 'disable_sni'}
+TRANSPORT_FIELDS = {'type', 'path', 'headers', 'host', 'service_name', 'max_early_data',
+                    'early_data_header_name', 'method', 'idle_timeout', 'ping_timeout'}
+
+
+def checked_outbound(raw):
+    if not isinstance(raw, dict) or raw.get('type') not in PROTOCOLS:
+        raise ClientError('订阅包含不支持的中转协议。')
+    node = {k:v for k,v in raw.items() if k != 'tag'}
+    if not node.keys() <= NODE_FIELDS or not isinstance(node.get('server'), str) or not node['server']:
+        raise ClientError('节点包含不支持的选项。')
+    if type(node.get('server_port')) is not int or not 1 <= node['server_port'] <= 65535:
+        raise ClientError('节点端口无效。')
+    for field, allowed in [('tls', TLS_FIELDS), ('transport', TRANSPORT_FIELDS)]:
+        if field in node and (not isinstance(node[field], dict) or not node[field].keys() <= allowed):
+            raise ClientError('节点传输配置不受支持。')
+    tls = node.get('tls', {})
+    if tls.get('certificate_sha256'):
+        tls['insecure'] = False
+    if node['type'] == 'snell' and node.get('version') not in (4, 6):
+        raise ClientError('仅支持 Snell v4 和 v6。')
+    if node['type'] in ('trojan', 'hysteria2', 'anytls', 'tuic') and not node.get('tls', {}).get('enabled'):
+        raise ClientError('该协议需要 TLS。')
+    return node
+
+
+def sources(kind, name):
+    if kind not in ('sub', 'col'):
+        raise ClientError('中转分享目前支持单条和组合订阅。')
+    path = '/download/' + ('collection/' if kind == 'col' else '') + urllib.parse.quote(name, safe='')
+    with urllib.request.urlopen(ORIGIN + path + '?target=sing-box', timeout=20) as response:
+        result = json.load(response)
+    rows = result.get('outbounds') if isinstance(result, dict) else None
+    if not isinstance(rows, list) or not rows or result.get('endpoints'):
+        raise ClientError('没有可用的中转节点，或订阅包含不支持的端点。')
+    upstreams = []
+    seen = set()
+    for raw in rows:
+        node = checked_outbound(raw)
+        identity = hashlib.sha256(json.dumps(node, sort_keys=True).encode()).hexdigest()
+        if identity not in seen:
+            seen.add(identity)
+            upstreams.append((identity, f"{node['type']} {len(upstreams)+1}", node))
+    return upstreams
+
+
+def selected_sources(key, row):
+    binding = bindings.get(key)
+    if binding and not binding.get('multi'):
+        # Existing shares retain their single Trojan per member and their credentials.
+        return legacy_sources(row['type'], row['name'])
+    nodes = sources(row['type'], row['name'])
+    if not binding:
+        return nodes
+    # Do not expand a previously issued share when a subscription gains new nodes.
+    by_id = {item[0]: item for item in nodes}
+    if not binding['channels'].keys() <= by_id.keys():
+        stop(key)
+        raise ClientError('原分享节点已变更，请重新创建分享。')
+    return [by_id[node_id] for node_id in binding['channels']]
+
+
 def reserve(key, upstreams):
-    binding = bindings.setdefault(key, {'channels':{}, 'seen':time.time()})
+    binding = bindings.setdefault(key, {'channels':{}, 'seen':time.time(), 'multi':True})
     binding['seen'] = time.time()
     channels = binding['channels']
     used = {ch['port'] for b in bindings.values() for ch in b['channels'].values()}
+    required = {item[0] for item in upstreams}.difference(channels)
+    if len(required) > len(set(PORTS).difference(used)):
+        if not channels:
+            bindings.pop(key, None)
+        raise ClientError('中转端口不足。')
     wanted = {}
     for upstream_id, label, outbound in upstreams:
         channel = channels.get(upstream_id)
@@ -206,19 +285,23 @@ def start(key, upstreams):
     path = RUN / (key + '.json')
     path.write_text(encoded_config)
     container = 'substore-relay-' + key[:24]
-    result = docker('run','-d','--rm','--name',container,'--label',LABEL,'--cap-drop','ALL',
-                    '--security-opt','no-new-privileges','--read-only','--memory','128m',
-                    '--log-opt','max-size=1m','--log-opt','max-file=2',
-                    '-v',f'{path}:/relay.json:ro',*ports,IMAGE,'run','-c','/relay.json')
-    if result.returncode:
+    image = PINNED_TLS_IMAGE if any(o.get('tls', {}).get('certificate_sha256')
+                                    for o in spec['outbounds']) else IMAGE
+    try:
+        result = docker('run','-d','--rm','--name',container,'--label',LABEL,'--cap-drop','ALL',
+                        '--security-opt','no-new-privileges','--read-only','--memory','128m',
+                        '--log-opt','max-size=1m','--log-opt','max-file=2',
+                        '-v',f'{path}:/relay.json:ro',*ports,image,'run','-c','/relay.json',
+                        timeout=max(12, 3 * len(channels)))
+        if result.returncode:
+            raise RuntimeError('Could not start relay')
+        time.sleep(0.5)
+        if docker('inspect','-f','{{.State.Running}}',container,timeout=4).stdout.strip() != 'true':
+            raise RuntimeError('Relay did not stay running')
+    except (OSError, RuntimeError, subprocess.SubprocessError):
         stop_container(container)
         path.unlink(missing_ok=True)
-        raise RuntimeError('Could not start relay')
-    time.sleep(0.15)
-    if docker('inspect','-f','{{.State.Running}}',container,timeout=4).stdout.strip() != 'true':
-        stop_container(container)
-        path.unlink(missing_ok=True)
-        raise RuntimeError('Relay did not stay running')
+        raise
     active[key] = {'container':container,'digest':digest,'nodes':'\n'.join(node_lines)}
 
 
@@ -255,8 +338,9 @@ def reconcile():
     ready = True
 
 
-def ensure(key, row):
-    upstreams = sources(row['type'], row['name'])
+def ensure(key, row, upstreams=None):
+    if upstreams is None:
+        upstreams = selected_sources(key, row)
     if key in paused or not enabled(row,time.time()):
         stop(key)
         return None
@@ -473,8 +557,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if any('age' in k.lower() and val for k,val in payload.items()):
                 raise ClientError('中转分享目前不支持 AGE 加密输出。')
             kind, name = payload['type'],payload['name']
-            sources(kind,name)
             with lock:
+                requested = payload.get('token')
+                existing = ident(kind, name, requested) if requested else None
+                upstreams = sources(kind, name) if existing not in bindings else None
                 status,obj = api('/api/token',body)
                 if status < 400 and obj.get('status') == 'success':
                     created_token = obj['data']['token']
@@ -485,11 +571,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if row is None:
                             raise RuntimeError('New share not available')
                         if key not in paused and enabled(row,time.time()):
-                            ensure(key,row)
+                            ensure(key,row,upstreams)
                             if not enabled(row,time.time()):
                                 stop(key)
                     except Exception:
                         stop(key)
+                        bindings.pop(key, None)
+                        save_bindings()
                         query = urllib.parse.urlencode({'type':kind,'name':name,'mode':'permanent'})
                         req = urllib.request.Request(ORIGIN+'/api/token/'+urllib.parse.quote(created_token,safe='')+'?'+query,method='DELETE')
                         with urllib.request.urlopen(req,timeout=4) as response:

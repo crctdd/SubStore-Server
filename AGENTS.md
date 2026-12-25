@@ -19,8 +19,8 @@
 ## 验收
 
 - 执行 `sudo bash /opt/substore-relay/deploy/check.sh`。再从一台不在 Tailnet 的外部设备独立验证公网 HTTPS 证书、管理和直连路径返回 403。无 Token 的分享必须返回 400 或 401，未知 Token 返回 404。检查回环服务外部不可访问。不得使用忽略证书校验的结果作为通过依据。
-- 在受信任的 Tailnet 设备设置后端为 `http://<TAIL_IP>:3001`，公网分享地址为 `https://<PUBLIC_IP>:3001`。使用用户指定的专用测试订阅，确认其本地内容为 `节点名 = trojan, 上游主机, 443, password=占位符, sni=上游域名`。真实密码通过安全方式录入，禁止在聊天、命令行参数、Git 或日志中打印。先确认原订阅可更新。
-- 通过 App 建立短期临时分享，或对 Tailnet 的 `POST /api/token` 提交 `{"payload":{"type":"sub","name":"demo"},"options":{"mode":"duration","expiresIn":"5m"}}`。组合使用 `col`。用响应中的 Token 构建分享链接，所有参数都应 URL 编码。对比公开 JSON 与直连 JSON，仅报告协议、数量及是否发现上游凭据。公开输出必须只含中转地址、池内端口和独立凭据。
+- 在受信任的 Tailnet 设备设置后端为 `http://<TAIL_IP>:3001`，公网分享地址为 `https://<PUBLIC_IP>:3001`。使用用户指定的专用测试订阅，可选择受支持的本地或远程节点。若使用 Trojan 本地测试订阅，示例为 `节点名 = trojan, 上游主机, 443, password=占位符, sni=上游域名`。真实密码通过安全方式录入，禁止在聊天、命令行参数、Git 或日志中打印。先确认原订阅可更新。
+- 通过 App 建立短期临时分享，或对 Tailnet 的 `POST /api/token` 提交 `{"payload":{"type":"sub","name":"demo"},"options":{"mode":"duration","expiresIn":"5m"}}`。组合使用 `col`。用响应中的 Token 构建分享链接，所有参数都应 URL 编码。对比公开 JSON 与直连 JSON，仅报告协议、数量及是否发现上游凭据。公开输出必须只含中转地址、池内端口和独立凭据。核对不同协议和证书指纹标记，禁止为通过测试关闭证书校验。每个去重节点消耗一个端口。
 - 用独立客户端经中转建立 TCP 连接，并通过同一端口执行 UDP DNS 查询，核对有效回包和分享输出的 UDP 标记。暂停时验证断线，恢复后验证同端口和凭据可用。暂停接口为 `POST /api/token/pause`，请求体含 `type,name,token,paused`。分别验证到期与手动删除。删除用 `DELETE /api/token/<编码后的Token>?type=sub&name=<编码后的名称>&mode=permanent`。检查旧链接 404、旧连接断开、旧凭据无法重连或收到有效 UDP 回包。再次建立临时分享，若端口复用，核对新凭据可用、旧凭据仍失效。只清理本次创建的分享和测试客户端。
 - 检查 `systemctl list-timers substore-renew.timer`。用临时容器挂载同一证书目录和 challenge 目录，按 deploy/renew.sh 的镜像运行 `renew --dry-run`，核对过期时间和网关加载的证书。若没有专用测试节点或外部设备，明确列出未完成项目。
 
