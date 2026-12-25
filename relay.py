@@ -188,12 +188,13 @@ def start(key, upstreams):
         exit_tag = 'upstream-' + str(i)
         port = ch['port']
         password = ch['password']
-        ports.extend(['-p',f'{PUBLIC}:{port}:{port}/tcp'])
-        spec['inbounds'].append({'type':'shadowsocks','tag':inbound,'listen':'0.0.0.0','listen_port':port,'network':'tcp','method':CIPHER,'password':password})
+        for protocol in ('tcp', 'udp'):
+            ports.extend(['-p',f'{PUBLIC}:{port}:{port}/{protocol}'])
+        spec['inbounds'].append({'type':'shadowsocks','tag':inbound,'listen':'0.0.0.0','listen_port':port,'method':CIPHER,'password':password})
         spec['outbounds'].append({**outbound,'tag':exit_tag})
         spec['route']['rules'].append({'inbound':[inbound],'action':'route','outbound':exit_tag})
         encoded = base64.urlsafe_b64encode(f'{CIPHER}:{password}'.encode()).decode().rstrip('=')
-        node_lines.append(f'ss://{encoded}@{PUBLIC}:{port}#{urllib.parse.quote(label+" Relay",safe="")}')
+        node_lines.append(f'ss://{encoded}@{PUBLIC}:{port}?udp=1#{urllib.parse.quote(label+" Relay",safe="")}')
     spec['route']['rules'].append({'action':'reject'})
     encoded_config = json.dumps(spec,sort_keys=True)
     digest = hashlib.sha256(encoded_config.encode()).hexdigest()

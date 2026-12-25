@@ -87,6 +87,23 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(old["port"], new["port"])
         self.assertNotEqual(old["password"], new["password"])
 
+    def test_shared_tcp_udp_port_and_subscription_flag(self):
+        from types import SimpleNamespace
+
+        def docker(*args, **kwargs):
+            return SimpleNamespace(returncode=0, stdout="true")
+
+        with patch.object(relay, "docker", side_effect=docker) as calls, patch.object(relay.time, "sleep"):
+            relay.start(self.key, [("source", "demo", {"type": "trojan"})])
+        args = calls.call_args_list[0].args
+        spec = relay.json.loads((self.root / (self.key + ".json")).read_text())
+        inbound = spec["inbounds"][0]
+        port = inbound["listen_port"]
+        self.assertNotIn("network", inbound)
+        for protocol in ("tcp", "udp"):
+            self.assertIn(f"{relay.PUBLIC}:{port}:{port}/{protocol}", args)
+        self.assertIn(f":{port}?udp=1#", relay.active[self.key]["nodes"])
+
     def test_pause_and_resume(self):
         relay.active[self.key] = {"container": "fixture"}
         with patch.object(relay, "data", return_value=[self.row]), patch.object(relay, "stop_container") as stop, \

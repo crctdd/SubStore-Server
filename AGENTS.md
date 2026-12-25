@@ -6,7 +6,7 @@
 
 1. 确认目标、授权范围、是否为全新安装、是否接受 Let's Encrypt 服务条款。已有服务、旧订阅迁移、共享 80 端口或 NAT 主机需要单独方案，遇到这些情况停止。本脚本不迁移旧实例。
 2. 检查 `cat /etc/os-release`、`docker version`、`docker compose version`、`python3 --version`、`systemctl is-active docker tailscaled`。确认 Linux 支持 systemd，Docker 为 rootful，使用默认桥接，未开启外部直路由。执行 `ip -4 addr`、`tailscale ip -4`、`ss -lnt`，在本地判断两地址是否已绑定，避免在报告中回显真实地址。
-3. 确定防火墙及云安全组只允许公网 TCP 80、3001 和选定的中转范围。不要修改已有 SSH 规则。Docker 发布端口可能绕过 UFW，需在云防火墙或 Docker 转发链核实。确认外部无法到达 13001、13004。限制 Tailscale 策略，使只有管理设备能访问服务的 TCP 3001。禁止用反向代理把整个 Tailnet 入口转发到公网。
+3. 确定防火墙及云安全组只允许公网 TCP 80、3001 和选定中转范围内的 TCP、UDP。不要修改已有 SSH 规则。Docker 发布端口可能绕过 UFW，需在云防火墙或 Docker 转发链核实。确认外部无法到达 13001、13004。限制 Tailscale 策略，使只有管理设备能访问服务的 TCP 3001。禁止用反向代理把整个 Tailnet 入口转发到公网。
 4. 检查端口和服务名冲突。不得停止其他容器或清理主机上的 Docker 资源。保持公网 80 可访问以便后续自动续证。准备可以访问 Docker Hub、GHCR、Let's Encrypt 的网络及正确的系统时钟。
 5. 在仓库根执行 `python3 -B -m unittest discover -s tests -v`、`docker compose config -q`，确认源码与预期版本一致。使用 `umask 077` 和 `cp .env.example .env` 创建配置。填入 `PUBLIC_IP`、`TAIL_IP`、`PORT_FIRST`、`PORT_LAST`，只写数字和点。端口取 20000 至 65535，最多 100 个。不要将配置或用户数据写入 Git。
 
@@ -21,7 +21,7 @@
 - 执行 `sudo bash /opt/substore-relay/deploy/check.sh`。再从一台不在 Tailnet 的外部设备独立验证公网 HTTPS 证书、管理和直连路径返回 403。无 Token 的分享必须返回 400 或 401，未知 Token 返回 404。检查回环服务外部不可访问。不得使用忽略证书校验的结果作为通过依据。
 - 在受信任的 Tailnet 设备设置后端为 `http://<TAIL_IP>:3001`，公网分享地址为 `https://<PUBLIC_IP>:3001`。使用用户指定的专用测试订阅，确认其本地内容为 `节点名 = trojan, 上游主机, 443, password=占位符, sni=上游域名`。真实密码通过安全方式录入，禁止在聊天、命令行参数、Git 或日志中打印。先确认原订阅可更新。
 - 通过 App 建立短期临时分享，或对 Tailnet 的 `POST /api/token` 提交 `{"payload":{"type":"sub","name":"demo"},"options":{"mode":"duration","expiresIn":"5m"}}`。组合使用 `col`。用响应中的 Token 构建分享链接，所有参数都应 URL 编码。对比公开 JSON 与直连 JSON，仅报告协议、数量及是否发现上游凭据。公开输出必须只含中转地址、池内端口和独立凭据。
-- 用独立客户端经中转建立真实连接，暂停时验证断线，恢复后验证同端口和凭据可用。暂停接口为 `POST /api/token/pause`，请求体含 `type,name,token,paused`。分别验证到期与手动删除。删除用 `DELETE /api/token/<编码后的Token>?type=sub&name=<编码后的名称>&mode=permanent`。检查旧链接 404、旧连接断开、旧凭据重连失败。再次建立临时分享，若端口复用，核对新凭据可用、旧凭据仍失效。只清理本次创建的分享和测试客户端。
+- 用独立客户端经中转建立 TCP 连接，并通过同一端口执行 UDP DNS 查询，核对有效回包和分享输出的 UDP 标记。暂停时验证断线，恢复后验证同端口和凭据可用。暂停接口为 `POST /api/token/pause`，请求体含 `type,name,token,paused`。分别验证到期与手动删除。删除用 `DELETE /api/token/<编码后的Token>?type=sub&name=<编码后的名称>&mode=permanent`。检查旧链接 404、旧连接断开、旧凭据无法重连或收到有效 UDP 回包。再次建立临时分享，若端口复用，核对新凭据可用、旧凭据仍失效。只清理本次创建的分享和测试客户端。
 - 检查 `systemctl list-timers substore-renew.timer`。用临时容器挂载同一证书目录和 challenge 目录，按 deploy/renew.sh 的镜像运行 `renew --dry-run`，核对过期时间和网关加载的证书。若没有专用测试节点或外部设备，明确列出未完成项目。
 
 ## 运维与恢复
