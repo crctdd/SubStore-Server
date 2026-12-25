@@ -6,7 +6,7 @@
 
 ## 快速安装
 
-适用于全新、独立的 Ubuntu 主机。需要 Docker Engine 28+、Compose v2、systemd、Python 3.10+、已登录的 Tailscale 和直接绑定到网卡的公网 IPv4。安装器会申请短期 IP 证书，需要公网 TCP 80。确认已阅读 [部署前检查](AGENTS.md#部署前检查) 并同意证书服务条款后执行。
+适用于 Linux 主机。需要 Docker Engine 28+、Compose v2、systemd、Python 3.10+、已登录的 Tailscale 和直接绑定到网卡的公网 IPv4。安装器会申请短期 IP 证书，需要公网 TCP 80。确认已阅读 [部署前检查](AGENTS.md#部署前检查) 并同意证书服务条款后执行。
 
 ```sh
 git clone https://github.com/crctdd/SubStore-Server.git
